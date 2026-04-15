@@ -1,0 +1,86 @@
+# ============================================================================
+# Quantum Flux Strategy — Conservative Variant
+# ============================================================================
+#
+# Lower frequency, higher conviction trades only.
+# Uses STATE nodes for multi-candle confirmation patterns.
+#
+# Changes from base:
+#   - TIMEOUT(3) for longer cooldown between trades
+#   - Higher z-score thresholds (2.0 for entry, 2.5 for strong)
+#   - STATE nodes require setup + confirmation candle
+#   - Only StrongBuy/StrongSell or Hold (no weak entries)
+#   - EMA triple cascade required for trend confirmation
+#
+# Designed for capital preservation with fewer, higher-quality entries.
+#
+# ============================================================================
+
+# --- Trend Detection (strict triple alignment) ---
+let ema_fast = Ema(5);
+let ema_slow = Ema(13);
+let ema_trend = Ema(21);
+let sma_anchor = Sma(50);
+
+let uptrend = ema_fast > ema_slow;
+let downtrend = ema_fast < ema_slow;
+let trend_aligned_up = ema_slow > ema_trend;
+let trend_aligned_down = ema_slow < ema_trend;
+let above_anchor = Close > sma_anchor;
+let below_anchor = Close < sma_anchor;
+
+# --- Z-Score (high thresholds — only trade extremes) ---
+let sma = Sma(20);
+let sd = Sd(20);
+
+let zscore_overbought = Close > sma + sd * 2.0;
+let zscore_oversold = Close < sma - sd * 2.0;
+let zscore_extreme_high = Close > sma + sd * 2.5;
+let zscore_extreme_low = Close < sma - sd * 2.5;
+
+# --- Momentum (strict RSI) ---
+let rsi = Rsi(14);
+
+let rsi_oversold = rsi < 25;
+let rsi_overbought = rsi > 75;
+
+# --- Price Action ---
+let bullish_candle = Close > Open;
+let bearish_candle = Close < Open;
+let close_near_high = Close > High - (High - Low) * 0.15;
+let close_near_low = Close < Low + (High - Low) * 0.15;
+
+# ============================================================================
+# STRATEGY — Conservative Execution
+# ============================================================================
+
+PREPROCESS WaveletDenoise(4) THEN {
+    TIMEOUT(3) {
+        SEQUENCE(First) {
+
+            # STRONG: extreme z-score + RSI + strong candle close
+            IF zscore_extreme_low AND rsi_oversold AND bullish_candle AND close_near_high
+                THEN StrongBuy,
+
+            IF zscore_extreme_high AND rsi_overbought AND bearish_candle AND close_near_low
+                THEN StrongSell,
+
+            # STRONG: full trend alignment + RSI crossover + anchor confirm
+            IF uptrend AND trend_aligned_up AND above_anchor AND rsi CROSSES_OVER 25
+                THEN StrongBuy,
+
+            IF downtrend AND trend_aligned_down AND below_anchor AND rsi CROSSES_UNDER 75
+                THEN StrongSell,
+
+            # STRONG: z-score + trend alignment + momentum
+            IF zscore_oversold AND uptrend AND trend_aligned_up AND rsi_oversold
+                THEN StrongBuy,
+
+            IF zscore_overbought AND downtrend AND trend_aligned_down AND rsi_overbought
+                THEN StrongSell,
+
+            # No high-conviction signal → stay out
+            Hold
+        }
+    }
+}

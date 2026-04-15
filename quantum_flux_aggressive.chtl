@@ -1,0 +1,94 @@
+# ============================================================================
+# Quantum Flux Strategy — Aggressive Variant
+# ============================================================================
+#
+# Higher frequency trading with lower confluence thresholds.
+# Designed for high-volume 5-second binary options on liquid pairs.
+#
+# Changes from base:
+#   - TIMEOUT(1) instead of TIMEOUT(2) for faster re-entry
+#   - Lower z-score thresholds (0.8 instead of 1.2)
+#   - Stochastic oscillator added for extra momentum confirmation
+#   - More entry points at medium confidence
+#
+# WARNING: Higher trade frequency = higher exposure to noise.
+# Only use on highly liquid assets with tight spreads.
+#
+# ============================================================================
+
+# --- Trend Detection ---
+let ema_fast = Ema(5);
+let ema_slow = Ema(13);
+
+let uptrend = ema_fast > ema_slow;
+let downtrend = ema_fast < ema_slow;
+
+# --- Z-Score (lowered thresholds for more entries) ---
+let sma = Sma(20);
+let sd = Sd(20);
+
+let zscore_overbought = Close > sma + sd * 0.8;
+let zscore_oversold = Close < sma - sd * 0.8;
+let zscore_extreme_high = Close > sma + sd * 1.5;
+let zscore_extreme_low = Close < sma - sd * 1.5;
+
+# --- Momentum ---
+let rsi = Rsi(14);
+let stoch = Stoch(14, 3);
+
+let rsi_oversold = rsi < 35;
+let rsi_overbought = rsi > 65;
+let stoch_oversold = stoch < 25;
+let stoch_overbought = stoch > 75;
+
+# --- Price Action ---
+let bullish_candle = Close > Open;
+let bearish_candle = Close < Open;
+
+# ============================================================================
+# STRATEGY — Aggressive Execution
+# ============================================================================
+
+PREPROCESS WaveletDenoise(3) THEN {
+    TIMEOUT(1) {
+        SEQUENCE(First) {
+
+            # STRONG: extreme z-score + dual momentum (RSI + Stochastic)
+            IF zscore_extreme_low AND rsi_oversold AND stoch_oversold AND bullish_candle
+                THEN StrongBuy,
+
+            IF zscore_extreme_high AND rsi_overbought AND stoch_overbought AND bearish_candle
+                THEN StrongSell,
+
+            # STRONG: trend + RSI crossover
+            IF uptrend AND rsi CROSSES_OVER 30 AND bullish_candle
+                THEN StrongBuy,
+
+            IF downtrend AND rsi CROSSES_UNDER 70 AND bearish_candle
+                THEN StrongSell,
+
+            # MEDIUM: z-score + momentum
+            IF zscore_oversold AND rsi_oversold AND bullish_candle
+                THEN Buy,
+
+            IF zscore_overbought AND rsi_overbought AND bearish_candle
+                THEN Sell,
+
+            # MEDIUM: z-score + any trend
+            IF zscore_oversold AND uptrend
+                THEN Buy,
+
+            IF zscore_overbought AND downtrend
+                THEN Sell,
+
+            # WEAK: stochastic crossover in trend
+            IF uptrend AND stoch CROSSES_OVER 20
+                THEN Buy,
+
+            IF downtrend AND stoch CROSSES_UNDER 80
+                THEN Sell,
+
+            Hold
+        }
+    }
+}

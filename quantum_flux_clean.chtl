@@ -1,0 +1,67 @@
+let ema_fast = Ema(5);
+let ema_slow = Ema(13);
+let ema_trend = Ema(21);
+
+let uptrend = ema_fast > ema_slow;
+let downtrend = ema_fast < ema_slow;
+let trend_aligned_up = ema_slow > ema_trend;
+let trend_aligned_down = ema_slow < ema_trend;
+
+let sma = Sma(20);
+let sd = Sd(20);
+
+let zscore_overbought = Close > sma + sd * 1.2;
+let zscore_oversold = Close < sma - sd * 1.2;
+let zscore_extreme_high = Close > sma + sd * 2.0;
+let zscore_extreme_low = Close < sma - sd * 2.0;
+
+let rsi = Rsi(14);
+
+let rsi_oversold = rsi < 30;
+let rsi_overbought = rsi > 70;
+let rsi_bullish_zone = rsi < 45;
+let rsi_bearish_zone = rsi > 55;
+
+let bullish_candle = Close > Open;
+let bearish_candle = Close < Open;
+let close_near_high = Close > High - (High - Low) * 0.2;
+let close_near_low = Close < Low + (High - Low) * 0.2;
+
+PREPROCESS WaveletDenoise(4) THEN {
+    TIMEOUT(2) {
+        SEQUENCE(First) {
+
+            IF zscore_extreme_low AND rsi_oversold AND bullish_candle AND close_near_high
+                THEN StrongBuy,
+
+            IF zscore_extreme_high AND rsi_overbought AND bearish_candle AND close_near_low
+                THEN StrongSell,
+
+            IF uptrend AND trend_aligned_up AND rsi CROSSES_OVER 30 AND bullish_candle
+                THEN StrongBuy,
+
+            IF downtrend AND trend_aligned_down AND rsi CROSSES_UNDER 70 AND bearish_candle
+                THEN StrongSell,
+
+            IF zscore_oversold AND rsi_bullish_zone AND bullish_candle
+                THEN Buy,
+
+            IF zscore_overbought AND rsi_bearish_zone AND bearish_candle
+                THEN Sell,
+
+            IF uptrend AND zscore_oversold AND rsi_bullish_zone
+                THEN Buy,
+
+            IF downtrend AND zscore_overbought AND rsi_bearish_zone
+                THEN Sell,
+
+            IF uptrend AND rsi CROSSES_OVER 35
+                THEN Buy,
+
+            IF downtrend AND rsi CROSSES_UNDER 65
+                THEN Sell,
+
+            Hold
+        }
+    }
+}

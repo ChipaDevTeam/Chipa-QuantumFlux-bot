@@ -1,0 +1,146 @@
+# ============================================================================
+# Quantum Flux Strategy — CHTL Implementation
+# ============================================================================
+#
+# A probabilistic trading system for binary options based on statistical
+# analysis, wavelet denoising, and multi-component signal confluence.
+#
+# Original: BlackLotusX-v2/strategies/quantum_flux (Python)
+# Port:     CHTL (Chipa Trading Language)
+#
+# Architecture mapping:
+#   DAPU (Data Processing)  → PREPROCESS WaveletDenoise(4)
+#   QAE  (Analytical Engine)→ Z-Score + EMA trend + RSI momentum + price action
+#   DEMU (Decision Engine)  → SEQUENCE(First) confluence by priority
+#   Risk Management         → TIMEOUT(2) minimum signal interval
+#
+# Signal confluence levels:
+#   StrongBuy/StrongSell  = 3+ components agree (high confidence)
+#   Buy/Sell              = 2  components agree (medium confidence)
+#   Hold                  = insufficient confluence
+#
+# ============================================================================
+
+# ---------------------------------------------------------------------------
+# INDICATORS — Trend Detection (replaces Hurst Exponent + Laguerre Filter)
+# ---------------------------------------------------------------------------
+# Hurst > 0.5 (trending)  ≈ fast EMA above slow EMA
+# Hurst < 0.5 (reverting) ≈ fast EMA below slow EMA, price near SMA
+# Laguerre trend direction ≈ EMA cascade alignment (fast > slow > trend)
+let ema_fast = Ema(5);
+let ema_slow = Ema(13);
+let ema_trend = Ema(21);
+
+let uptrend = ema_fast > ema_slow;
+let downtrend = ema_fast < ema_slow;
+let trend_aligned_up = ema_slow > ema_trend;
+let trend_aligned_down = ema_slow < ema_trend;
+
+# ---------------------------------------------------------------------------
+# INDICATORS — Dynamic Z-Score (statistical deviation from mean)
+# ---------------------------------------------------------------------------
+# Z-Score = (Close - SMA) / SD
+# QAE thresholds: |Z| > 1.2 for signal, |Z| > 2.0 for extreme
+let sma = Sma(20);
+let sd = Sd(20);
+
+let zscore_overbought = Close > sma + sd * 1.2;
+let zscore_oversold = Close < sma - sd * 1.2;
+let zscore_extreme_high = Close > sma + sd * 2.0;
+let zscore_extreme_low = Close < sma - sd * 2.0;
+
+# ---------------------------------------------------------------------------
+# INDICATORS — Momentum (RSI replaces Sample Entropy filter)
+# ---------------------------------------------------------------------------
+# Entropy in [0.1, 0.95] → market is tradeable (not random, not frozen)
+# RSI zones serve same purpose: filter out exhausted/indeterminate states
+let rsi = Rsi(14);
+
+let rsi_oversold = rsi < 30;
+let rsi_overbought = rsi > 70;
+let rsi_bullish_zone = rsi < 45;
+let rsi_bearish_zone = rsi > 55;
+
+# ---------------------------------------------------------------------------
+# INDICATORS — Price Action (Hammer / Shooting Star detection)
+# ---------------------------------------------------------------------------
+# Bullish reversal confirmation: close near the high of the candle
+# Bearish reversal confirmation: close near the low of the candle
+let bullish_candle = Close > Open;
+let bearish_candle = Close < Open;
+let close_near_high = Close > High - (High - Low) * 0.2;
+let close_near_low = Close < Low + (High - Low) * 0.2;
+
+# ============================================================================
+# STRATEGY EXECUTION
+# ============================================================================
+#
+# Pipeline: Raw Data → Wavelet Denoise → Indicators → Confluence → Action
+#
+# The PREPROCESS step applies Haar wavelet denoising (level 4) to all OHLCV
+# fields, removing high-frequency noise while preserving trend structure.
+# This matches the DAPU wavelet denoising in the Python implementation.
+#
+# TIMEOUT(2) enforces a 2-candle cooldown between signals, preventing
+# overtrading (Python version uses 5-second min_signal_interval).
+#
+# SEQUENCE(First) evaluates conditions top-to-bottom, returning the first
+# non-Hold action. Stronger signals (3+ confluence) are checked first.
+
+PREPROCESS WaveletDenoise(4) THEN {
+    TIMEOUT(2) {
+        SEQUENCE(First) {
+
+            # =============================================================
+            # TIER 1 — STRONG SIGNALS (3+ component confluence)
+            # =============================================================
+
+            # Extreme mean-reversion: z-score extreme + RSI oversold + bullish candle
+            # Python equivalent: hurst < 0.5, zscore <= -2.0, call_score += 3.0
+            IF zscore_extreme_low AND rsi_oversold AND bullish_candle AND close_near_high
+                THEN StrongBuy,
+
+            IF zscore_extreme_high AND rsi_overbought AND bearish_candle AND close_near_low
+                THEN StrongSell,
+
+            # Strong trend + RSI crossover + price action
+            # Python equivalent: hurst > 0.5, laguerre bullish, call_score += 2.0+
+            IF uptrend AND trend_aligned_up AND rsi CROSSES_OVER 30 AND bullish_candle
+                THEN StrongBuy,
+
+            IF downtrend AND trend_aligned_down AND rsi CROSSES_UNDER 70 AND bearish_candle
+                THEN StrongSell,
+
+            # =============================================================
+            # TIER 2 — MEDIUM SIGNALS (2 component confluence)
+            # =============================================================
+
+            # Mean-reversion + momentum + candle confirm
+            # Python equivalent: zscore <= -1.2, entropy in range, call_score >= 2.5
+            IF zscore_oversold AND rsi_bullish_zone AND bullish_candle
+                THEN Buy,
+
+            IF zscore_overbought AND rsi_bearish_zone AND bearish_candle
+                THEN Sell,
+
+            # Trend + z-score pullback (trend continuation after dip)
+            IF uptrend AND zscore_oversold AND rsi_bullish_zone
+                THEN Buy,
+
+            IF downtrend AND zscore_overbought AND rsi_bearish_zone
+                THEN Sell,
+
+            # Trend + RSI crossover (weaker entry, single momentum confirm)
+            IF uptrend AND rsi CROSSES_OVER 35
+                THEN Buy,
+
+            IF downtrend AND rsi CROSSES_UNDER 65
+                THEN Sell,
+
+            # =============================================================
+            # NO CONFLUENCE — Hold position
+            # =============================================================
+            Hold
+        }
+    }
+}
